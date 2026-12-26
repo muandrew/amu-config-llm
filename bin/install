@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-skills_dir="$script_dir/skills"
+checkout_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+skills_dir="$checkout_dir/skills"
 
 usage() {
-    printf 'Usage: %s [all|gemini|codex]\n' "$0"
+    printf 'Usage: %s [--help]\n' "$0"
 }
 
 install_skills() {
@@ -42,13 +42,8 @@ if [[ $# -gt 1 ]]; then
     exit 1
 fi
 
-case "${1:-all}" in
-    all)
-        install_skills "$HOME/.gemini/config/skills"
-        install_skills "$HOME/.agents/skills"
-        ;;
-    gemini) install_skills "$HOME/.gemini/config/skills" ;;
-    codex) install_skills "$HOME/.agents/skills" ;;
+case "${1-}" in
+    '') install_skills "$HOME/.agents/skills" ;;
     -h|--help) usage ;;
     *) usage >&2; exit 1 ;;
 esac

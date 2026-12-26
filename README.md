@@ -5,19 +5,14 @@ Run the installer from any working directory, regardless of the checkout's name
 or location:
 
 ```sh
-bash /path/to/checkout/install.sh
+/path/to/checkout/bin/install
 ```
 
-By default it installs the shared skills for both Gemini and Codex. To install
-for just one tool, pass `gemini` or `codex`:
+If you use direnv, run `direnv allow` from the checkout to add its `bin`
+directory to your `PATH` while you work there.
 
-```sh
-bash /path/to/checkout/install.sh codex
-```
-
-Skills are symlinked from `skills` into
-`~/.gemini/config/skills` for Gemini and `~/.agents/skills` for Codex, following
-[Codex's user skill discovery convention](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills).
+The installer symlinks skills from `skills` into `~/.agents/skills`, the shared
+user skill directory.
 Keep the checkout in place; rerun the installer after moving it to update the
 links. Repeated runs are safe, unrelated skills are preserved, and existing
 files or directories with the same skill name are left untouched with an error.
