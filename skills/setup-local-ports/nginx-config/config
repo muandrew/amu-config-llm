@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+
+import argparse
+import curses
+from dataclasses import dataclass
+from os.path import relpath
+from pathlib import Path
+import subprocess
+import sys
+
+
+@dataclass(frozen=True)
+class Entry:
+    kind: str
+    source: Path
+    link: Path
+    site: str = ""
+
+    @property
+    def name(self):
+        return self.source.stem
+
+    @property
+    def qualified_name(self):
+        return f"{self.site}/{self.name}" if self.site else self.name
+
+    def status(self):
+        if self.link.is_symlink():
+            return "enabled" if self.link.resolve() == self.source.resolve() else "unmanaged"
+        return "unmanaged" if self.link.exists() else "disabled"
+
+    def set_enabled(self, enabled):
+        status = self.status()
+        if status == "unmanaged":
+            raise ValueError(f"Existing entry is not managed by config: {self.link}")
+        if enabled and status == "disabled":
+            self.link.parent.mkdir(parents=True, exist_ok=True)
+            self.link.symlink_to(relpath(self.source, self.link.parent))
+        elif not enabled and status == "enabled":
+            self.link.unlink()
+
+
+def entries_for(repo):
+    available = repo / "nginx/sites-available"
+    enabled = repo / "nginx/sites-enabled"
+    entries = []
+    for source in sorted(available.glob("*.conf")):
+        if not source.is_file():
+            continue
+        site = source.stem
+        entries.append(Entry("site", source, enabled / source.name))
+        route_dir = f"{site}-route"
+        for route in sorted((available / route_dir).glob("*.config")):
+            if route.is_file():
+                entries.append(Entry("route", route, enabled / route_dir / route.name, site))
+    return entries
+
+
+def rows(entries):
+    sites = {entry.name: entry.status() for entry in entries if entry.kind == "site"}
+    width = len(str(len(entries)))
+    for number, entry in enumerate(entries, start=1):
+        status = entry.status()
+        if entry.site and status == "enabled" and sites[entry.site] == "disabled":
+            status = "enabled, site disabled"
+        yield f"{number:>{width}}. [{status}] {entry.kind} {entry.qualified_name}"
+
+
+def show(entries):
+    print(*rows(entries), sep="\n")
+
+
+def terminal_menu(screen, entries):
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass
+    selected = 0
+    first = 0
+    message = "Run apply from the configuration checkout to load changes into Nginx."
+    while True:
+        screen.erase()
+        height, width = screen.getmaxyx()
+        visible = max(0, height - 4)
+
+        def draw(row, text, style=0):
+            if row < height and width > 1:
+                screen.addnstr(row, 0, text, width - 1, style)
+
+        draw(0, "Nginx sites and routes", curses.A_BOLD)
+        if visible:
+            first = min(first, selected)
+            first = max(first, selected - visible + 1)
+            lines = list(rows(entries))
+            for index in range(first, min(first + visible, len(lines))):
+                style = curses.A_REVERSE if index == selected else 0
+                draw(index - first + 1, lines[index], style)
+        if height >= 4:
+            draw(height - 3, "Up/Down move   Space/Enter toggle   a apply & quit   q quit")
+            draw(height - 2, message)
+        screen.refresh()
+
+        key = screen.getch()
+        if key in (ord("a"), ord("A")):
+            return True
+        if key in (ord("q"), ord("Q"), 27):
+            return False
+        if key == curses.KEY_UP:
+            selected = max(0, selected - 1)
+        elif key == curses.KEY_DOWN and entries:
+            selected = min(len(entries) - 1, selected + 1)
+        elif key in (ord(" "), 10, 13, curses.KEY_ENTER) and entries:
+            entry = entries[selected]
+            try:
+                entry.set_enabled(entry.status() == "disabled")
+                message = f"{entry.kind.capitalize()} {entry.qualified_name}: {entry.status()}. Run apply to load changes."
+            except (OSError, ValueError) as error:
+                message = str(error)
+
+
+def menu(entries):
+    while True:
+        print("\nNginx sites and routes")
+        show(entries)
+        print("\nEnter a number to toggle, a to apply and quit, or q to quit.")
+        print("Run apply from the configuration checkout to load your choices into Nginx.")
+        try:
+            choice = input("config> ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return False
+        if choice == "a":
+            return True
+        if choice == "q":
+            return False
+        if not choice.isascii() or not choice.isdecimal() or len(choice) > len(str(len(entries))):
+            print("Enter a number from the list.")
+            continue
+        number = int(choice)
+        if not 1 <= number <= len(entries):
+            print("Enter a number from the list.")
+            continue
+        entry = entries[number - 1]
+        try:
+            entry.set_enabled(entry.status() == "disabled")
+            print(f"{entry.kind.capitalize()} {entry.qualified_name}: {entry.status()}.")
+        except (OSError, ValueError) as error:
+            print(error, file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Configure local Nginx sites and routes")
+    launcher_dir = Path(__file__).absolute().parent
+    default_repo = launcher_dir.parent if launcher_dir.name == "bin" else launcher_dir
+    parser.add_argument("--repo", type=Path, default=default_repo,
+                        help="Configuration checkout path when invoking the skill executable directly")
+    parser.add_argument("--numbered", action="store_true", help="Open the numbered menu")
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("list", help="Show available sites, routes, and their status")
+    for command in ("enable", "disable"):
+        action = commands.add_parser(command, help=f"{command.capitalize()} a site or route")
+        action.add_argument("kind", choices=("site", "route"))
+        action.add_argument("name", help="Filename stem, or SITE/NAME for a route")
+    args = parser.parse_args()
+
+    args.repo = args.repo.resolve()
+    try:
+        entries = entries_for(args.repo)
+        selected = None
+        if args.command in {"enable", "disable"}:
+            matches = [
+                entry for entry in entries
+                if entry.kind == args.kind and args.name in (entry.name, entry.qualified_name)
+            ]
+            if not matches:
+                raise ValueError(f"Unknown {args.kind}: {args.name}. Run config list.")
+            if len(matches) > 1:
+                names = ", ".join(entry.qualified_name for entry in matches)
+                raise ValueError(f"Ambiguous route {args.name}: use one of {names}.")
+            selected = matches[0]
+        subprocess.run([args.repo / "nginx/init-sites"], check=True)
+        if selected:
+            selected.set_enabled(args.command == "enable")
+            print(f"{selected.kind.capitalize()} {selected.qualified_name}: {selected.status()}.")
+        elif args.command == "list":
+            show(entries)
+        else:
+            if args.numbered or not (sys.stdin.isatty() and sys.stdout.isatty()):
+                apply_changes = menu(entries)
+            else:
+                apply_changes = curses.wrapper(terminal_menu, entries)
+            if apply_changes:
+                apply = args.repo / "bin/apply"
+                if not apply.is_file():
+                    apply = args.repo / "apply"
+                return subprocess.run([apply], cwd=args.repo).returncode
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError, curses.error) as error:
+        parser.exit(1, f"config: {error}\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
