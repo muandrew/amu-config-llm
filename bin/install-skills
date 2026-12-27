@@ -5,7 +5,7 @@ checkout_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 skills_dir="$checkout_dir/skills"
 
 usage() {
-    printf 'Usage: %s [--help]\n' "$0"
+    printf 'Usage: %s [--source PATH | --help]\n' "$0"
 }
 
 install_skills() {
@@ -24,7 +24,7 @@ install_skills() {
 
         if [[ "$skill" -ef "$target" ]]; then
             printf 'Already installed: %s\n' "$target"
-        elif [[ -L "$target" ]]; then
+        elif [[ -L "$target" && ! -e "$target" ]]; then
             ln -sfn "$skill" "$target"
             printf 'Updated: %s\n' "$target"
         elif [[ -e "$target" ]]; then
@@ -37,13 +37,20 @@ install_skills() {
     done
 }
 
-if [[ $# -gt 1 ]]; then
+if [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]]; then
+    usage
+    exit 0
+elif [[ $# -eq 2 && "$1" == --source && -n "$2" ]]; then
+    skills_dir="$2"
+elif [[ $# -ne 0 ]]; then
     usage >&2
     exit 1
 fi
 
-case "${1-}" in
-    '') install_skills "$HOME/.agents/skills" ;;
-    -h|--help) usage ;;
-    *) usage >&2; exit 1 ;;
-esac
+if [[ ! -d "$skills_dir" ]]; then
+    printf 'Skills directory does not exist: %s\n' "$skills_dir" >&2
+    exit 1
+fi
+
+skills_dir="$(CDPATH= cd -- "$skills_dir" && pwd -P)"
+install_skills "$HOME/.agents/skills"

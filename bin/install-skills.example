@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Pin a commit from muandrew/amu-config-llm that includes --source support.
+installer_commit=REPLACE_WITH_COMMIT_SHA
+if [[ ! "$installer_commit" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'Set installer_commit to the full installer commit SHA in %s\n' "$0" >&2
+    exit 1
+fi
+
+repo_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+installer="$(mktemp)"
+trap 'rm -f -- "$installer"' EXIT
+
+curl --fail --silent --show-error --location --proto '=https' \
+    --output "$installer" \
+    "https://raw.githubusercontent.com/muandrew/amu-config-llm/$installer_commit/bin/install-skills"
+bash "$installer" --source "$repo_root/skills"
