@@ -30,3 +30,7 @@ and public read access to the pinned installer on GitHub. Each run fetches that
 version and links skills from your local checkout into `~/.agents/skills`.
 Keep the checkout in place so the links keep working. To update the installer,
 change the pinned SHA in the wrapper.
+
+## Gradle Android publishing
+
+See [Gradle APK versioning for Mini Store](docs/gradle-mini-store-versioning.md) for the local timestamp version convention and publishing workflow.
